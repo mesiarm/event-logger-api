@@ -1,58 +1,85 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Metrics & Event Logger API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+A Laravel API service that accepts system events/metrics from external clients, processes them asynchronously via a queue, and exposes statistics over them.
 
-## About Laravel
+- **Auth**: [Laravel Sanctum](https://laravel.com/docs/sanctum) token auth, one token per `Client`.
+- **Ingestion**: `POST /api/events` validates the payload and dispatches a queued job — the client gets a `202` immediately, the row is written by a background worker.
+- **Rate limiting**: a custom middleware limits requests per client per minute.
+- **Stats**: each client can see its own aggregates; a client with the `stats:admin` token ability can see global aggregates across all clients.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Requirements
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+- Docker and Docker Compose. No local PHP/Composer/MySQL installation needed — everything runs in containers.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+## Installation
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+cp .env.example .env
+docker compose up -d
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+That's it. On first boot the `app` container's entrypoint ([docker/php/entrypoint.sh](docker/php/entrypoint.sh)) automatically:
 
-## Contributing
+- runs `composer install` if `vendor/` is missing,
+- generates `APP_KEY` if unset,
+- runs pending migrations.
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+This brings up four services:
 
-## Code of Conduct
+| Service | Purpose | Exposed on |
+|---|---|---|
+| `nginx` | Web server | `http://localhost:8080` (`DOCKER_APP_PORT` in `.env`) |
+| `app` | PHP-FPM | internal only |
+| `queue` | `php artisan queue:work` — processes event jobs | internal only |
+| `mysql` | Database | `localhost:3306` (`DOCKER_DB_PORT` in `.env`) |
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Composer is available inside the app container for any package work, e.g. `docker compose exec app composer require <package>`.
 
-## Security Vulnerabilities
+## Creating an API client
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+Clients authenticate with a Sanctum token. There's no signup endpoint — provision clients via artisan:
+
+```bash
+docker compose exec app php artisan client:create "My Client"
+# or, to also grant access to the global admin stats endpoint:
+docker compose exec app php artisan client:create "My Client" --admin
+```
+
+This prints a plain-text token **once** — it isn't stored anywhere retrievable afterwards, so save it.
+
+## API
+
+All endpoints require `Authorization: Bearer <token>` and `Accept: application/json`.
+
+**`POST /api/events`** — requires the `events:write` token ability.
+
+```bash
+curl http://localhost:8080/api/events \
+  -H "Authorization: Bearer <token>" -H "Accept: application/json" -H "Content-Type: application/json" \
+  -d '{"event_type":"user.login","payload":{"ip":"1.2.3.4"}}'
+```
+
+`event_type` is a required string; `payload` is a required JSON object, capped at 32KB and 5 levels of nesting.
+
+**`GET /api/stats`** — requires `stats:read`. Returns the authenticated client's own `total_events`, `events_by_type`, and `events_last_24h`.
+
+**`GET /api/admin/stats`** — requires `stats:admin`. Same shape, plus `total_clients` and `events_by_client`, aggregated across every client.
+
+## Configuration
+
+| Env var | Default | Purpose |
+|---|---|---|
+| `CLIENT_RATE_LIMIT_PER_MINUTE` | `60` | Per-client request limit enforced by the rate-limit middleware |
+| `EVENT_PROCESSING_DELAY_MS` | `300` | Artificial delay in the queue job, simulating processing load |
+
+`DOCKER_*` variables in `.env` (`DOCKER_UID`, `DOCKER_GID`, `DOCKER_APP_PORT`, `DOCKER_DB_PORT`, `DOCKER_DB_DATABASE`, `DOCKER_DB_USERNAME`, `DOCKER_DB_PASSWORD`, `DOCKER_DB_ROOT_PASSWORD`) configure `docker-compose.yml` only — they're kept separate from this project's own `DB_*` variables so they don't collide with a non-Docker local setup (which defaults to sqlite).
+
+## Running tests
+
+```bash
+docker compose exec app php artisan test
+```
 
 ## License
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Built on the [Laravel](https://laravel.com) framework, open-sourced under the [MIT license](https://opensource.org/licenses/MIT).
