@@ -37,7 +37,7 @@ Composer is available inside the app container for any package work, e.g. `docke
 
 ## Creating an API client
 
-Clients authenticate with a Sanctum token. There's no signup endpoint — provision clients via artisan:
+Clients authenticate with a Sanctum token. There's no signup endpoint — client *identities* are provisioned via artisan:
 
 ```bash
 docker compose exec app php artisan client:create "My Client"
@@ -45,11 +45,19 @@ docker compose exec app php artisan client:create "My Client"
 docker compose exec app php artisan client:create "My Client" --admin
 ```
 
-This prints a plain-text token **once** — it isn't stored anywhere retrievable afterwards, so save it.
+This prints an initial token plus a `client_id` and `secret` **once** — none of it is stored anywhere retrievable afterwards, so save it. The initial token works immediately; the `client_id`/`secret` pair is for the client to fetch its *own* new tokens later via `POST /api/login`, without needing CLI/admin access again.
 
 ## API
 
-All endpoints require `Authorization: Bearer <token>` and `Accept: application/json`.
+All endpoints require `Accept: application/json`. All except `/api/login` also require `Authorization: Bearer <token>`.
+
+**`POST /api/login`** — exchanges a `client_id`/`secret` pair for a fresh token. Rate-limited to 6 attempts/minute per IP.
+
+```bash
+curl http://localhost:8080/api/login \
+  -H "Accept: application/json" -H "Content-Type: application/json" \
+  -d '{"client_id":1,"secret":"<secret>"}'
+```
 
 **`POST /api/events`** — requires the `events:write` token ability.
 
