@@ -24,6 +24,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // redirect for guests, just let AuthenticationException render
         // as the JSON 401 configured below.
         $middleware->redirectGuestsTo(fn () => null);
+
+        // Behind the host nginx (TLS) -> container nginx (plain HTTP) hop in
+        // production. Without this, generated URLs (asset(), Vite tags) come
+        // back as http:// and get blocked as mixed content on the https: page.
+        $middleware->trustProxies(at: '*');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
