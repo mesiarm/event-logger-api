@@ -4,6 +4,15 @@ const CLIENT_ID_KEY = 'el_client_id';
 // Zdieľaný klient bez admin práv, len na vyskúšanie appky bez vlastných údajov.
 const DEMO_CLIENT = { client_id: 2, secret: 'i6OIjB2CTofALO9Z6Rvnud9FoqfvLkY1jCzNAkyz' };
 
+const EVENT_PRESETS = [
+    { type: 'page.view', payload: { path: '/pricing' } },
+    { type: 'signup', payload: { plan: 'free' } },
+    { type: 'purchase', payload: { amount: 19.99, currency: 'EUR' } },
+];
+
+// Posledné odoslané eventy v tejto relácii (len na zobrazenie, nič sa neukladá).
+let recentEvents = [];
+
 const app = document.getElementById('app');
 
 const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -166,9 +175,15 @@ async function renderDashboard() {
                     <h1 class="text-xl font-semibold text-slate-900">Event Logger</h1>
                     <p class="text-sm text-slate-500">Klient #${escapeHtml(getClientId())}</p>
                 </div>
-                <button id="logout" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100">
-                    Odhlásiť sa
-                </button>
+                <div class="flex items-center gap-3">
+                    <a href="https://github.com/mesiarm/event-logger-api" target="_blank" rel="noopener"
+                        class="text-sm font-medium text-slate-500 hover:text-slate-700">
+                        GitHub
+                    </a>
+                    <button id="logout" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100">
+                        Odhlásiť sa
+                    </button>
+                </div>
             </header>
 
             <div id="notice" class="mb-6 hidden rounded-lg px-3 py-2 text-sm"></div>
@@ -184,6 +199,19 @@ async function renderDashboard() {
             <section class="mb-8">
                 <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">Odoslať event</h2>
                 ${card(`
+                    <div class="mb-4 flex flex-wrap items-center gap-2">
+                        <span class="text-xs text-slate-500">Rýchle vyskúšanie:</span>
+                        ${EVENT_PRESETS.map((preset) => `
+                            <button type="button" data-preset="${escapeHtml(preset.type)}"
+                                class="quick-send rounded-full border border-slate-300 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">
+                                ${escapeHtml(preset.type)}
+                            </button>
+                        `).join('')}
+                        <button type="button" id="burst-send"
+                            class="rounded-full border border-indigo-300 px-3 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50">
+                            odoslať 5 náhodných naraz
+                        </button>
+                    </div>
                     <form id="event-form" class="space-y-4">
                         <div>
                             <label class="block text-sm font-medium text-slate-700" for="event_type">Event type</label>
@@ -204,12 +232,19 @@ async function renderDashboard() {
                 `)}
             </section>
 
+            <section class="mb-8">
+                <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">Posledné odoslané (táto relácia)</h2>
+                ${card('<ul id="recent-events" class="space-y-1 text-sm"><li class="text-slate-400">Zatiaľ nič.</li></ul>')}
+            </section>
+
             <section id="admin-section" class="hidden">
                 <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">Globálne štatistiky (admin)</h2>
                 <div id="admin-stats"></div>
             </section>
         </div>
     `;
+
+    recentEvents = [];
 
     document.getElementById('logout').addEventListener('click', () => {
         clearSession();
@@ -218,10 +253,37 @@ async function renderDashboard() {
 
     document.getElementById('refresh').addEventListener('click', loadStats);
 
+    const errorBox = document.getElementById('event-error');
+    const notice = document.getElementById('notice');
+
+    const sendEvent = async (eventType, payload) => {
+        errorBox.classList.add('hidden');
+
+        const { ok, status, data } = await api('/events', {
+            method: 'POST',
+            body: JSON.stringify({ event_type: eventType, payload }),
+        });
+
+        recentEvents.unshift({ eventType, ok, info: ok ? `prijaté (${status})` : (data.message || 'chyba'), at: new Date() });
+        recentEvents.length = Math.min(recentEvents.length, 8);
+        renderRecentEvents();
+
+        if (!ok) {
+            const message = data.errors
+                ? Object.values(data.errors).flat().join(' ')
+                : data.message || 'Event sa nepodarilo odoslať.';
+            errorBox.textContent = message;
+            errorBox.classList.remove('hidden');
+            return false;
+        }
+
+        notice.textContent = `Event prijatý na spracovanie (status ${status}). Štatistiky sa aktualizujú po spracovaní na pozadí.`;
+        notice.className = 'mb-6 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700';
+        return true;
+    };
+
     document.getElementById('event-form').addEventListener('submit', async (event) => {
         event.preventDefault();
-        const errorBox = document.getElementById('event-error');
-        errorBox.classList.add('hidden');
 
         const eventType = document.getElementById('event_type').value;
         const payloadRaw = document.getElementById('payload').value;
@@ -235,27 +297,51 @@ async function renderDashboard() {
             return;
         }
 
-        const { ok, status, data } = await api('/events', {
-            method: 'POST',
-            body: JSON.stringify({ event_type: eventType, payload }),
+        await sendEvent(eventType, payload);
+        await loadStats();
+    });
+
+    document.querySelectorAll('.quick-send').forEach((button) => {
+        button.addEventListener('click', async () => {
+            const preset = EVENT_PRESETS.find((p) => p.type === button.dataset.preset);
+            await sendEvent(preset.type, preset.payload);
+            await loadStats();
         });
+    });
 
-        const notice = document.getElementById('notice');
+    document.getElementById('burst-send').addEventListener('click', async (event) => {
+        event.target.disabled = true;
+        const types = ['click', 'view', 'signup', 'purchase', 'error'];
 
-        if (!ok) {
-            const message = data.errors
-                ? Object.values(data.errors).flat().join(' ')
-                : data.message || 'Event sa nepodarilo odoslať.';
-            errorBox.textContent = message;
-            errorBox.classList.remove('hidden');
-            return;
+        for (let i = 0; i < 5; i++) {
+            const type = `demo.${types[Math.floor(Math.random() * types.length)]}`;
+            await sendEvent(type, { i, random: Math.round(Math.random() * 1000) });
         }
 
-        notice.textContent = `Event prijatý na spracovanie (status ${status}). Štatistiky sa aktualizujú po spracovaní na pozadí.`;
-        notice.className = 'mb-6 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700';
+        await loadStats();
+        event.target.disabled = false;
     });
 
     await loadStats();
+}
+
+function renderRecentEvents() {
+    const list = document.getElementById('recent-events');
+    if (!list) return;
+
+    if (recentEvents.length === 0) {
+        list.innerHTML = '<li class="text-slate-400">Zatiaľ nič.</li>';
+        return;
+    }
+
+    list.innerHTML = recentEvents.map((entry) => `
+        <li class="flex items-center justify-between border-b border-slate-100 py-1 last:border-0">
+            <span class="font-mono text-slate-700">${escapeHtml(entry.eventType)}</span>
+            <span class="text-xs ${entry.ok ? 'text-slate-400' : 'text-red-500'}">
+                ${entry.at.toLocaleTimeString('sk-SK')} · ${escapeHtml(entry.info)}
+            </span>
+        </li>
+    `).join('');
 }
 
 async function loadStats() {
