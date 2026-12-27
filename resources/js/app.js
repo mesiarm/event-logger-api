@@ -4,14 +4,17 @@ const CLIENT_ID_KEY = 'el_client_id';
 // Zdieľaný klient bez admin práv, len na vyskúšanie appky bez vlastných údajov.
 const DEMO_CLIENT = { client_id: 2, secret: 'i6OIjB2CTofALO9Z6Rvnud9FoqfvLkY1jCzNAkyz' };
 
-const EVENT_PRESETS = [
-    { type: 'page.view', payload: { path: '/pricing' } },
-    { type: 'signup', payload: { plan: 'free' } },
-    { type: 'purchase', payload: { amount: 19.99, currency: 'EUR' } },
+// Fiktívny e-shop na simuláciu reálnej integrácie — klik v UI posiela presne
+// taký event, aký by poslala skutočná appka (produktová stránka, košík, objednávka).
+const SHOP_PRODUCTS = [
+    { id: 'sku-headphones', name: 'Bezdrôtové slúchadlá', price: 49.99, emoji: '🎧' },
+    { id: 'sku-watch', name: 'Fitness náramok', price: 29.5, emoji: '⌚' },
+    { id: 'sku-bottle', name: 'Termofľaša', price: 14.9, emoji: '🧴' },
 ];
 
 // Posledné odoslané eventy v tejto relácii (len na zobrazenie, nič sa neukladá).
 let recentEvents = [];
+let cart = [];
 
 const app = document.getElementById('app');
 
@@ -176,6 +179,10 @@ async function renderDashboard() {
                     <p class="text-sm text-slate-500">Klient #${escapeHtml(getClientId())}</p>
                 </div>
                 <div class="flex items-center gap-3">
+                    <a href="/docs/api" target="_blank" rel="noopener"
+                        class="text-sm font-medium text-slate-500 hover:text-slate-700">
+                        API dokumentácia
+                    </a>
                     <a href="https://github.com/mesiarm/event-logger-api" target="_blank" rel="noopener"
                         class="text-sm font-medium text-slate-500 hover:text-slate-700">
                         GitHub
@@ -197,21 +204,44 @@ async function renderDashboard() {
             </section>
 
             <section class="mb-8">
-                <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">Odoslať event</h2>
+                <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">Simulácia reálneho e-shopu</h2>
                 ${card(`
-                    <div class="mb-4 flex flex-wrap items-center gap-2">
-                        <span class="text-xs text-slate-500">Rýchle vyskúšanie:</span>
-                        ${EVENT_PRESETS.map((preset) => `
-                            <button type="button" data-preset="${escapeHtml(preset.type)}"
-                                class="quick-send rounded-full border border-slate-300 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">
-                                ${escapeHtml(preset.type)}
-                            </button>
+                    <p class="mb-4 text-sm text-slate-500">
+                        Klikaním simuluješ návštevníka e-shopu — každá akcia pošle reálny event cez API presne tak,
+                        ako by to urobila skutočná appka integrovaná s Event Loggerom.
+                    </p>
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        ${SHOP_PRODUCTS.map((product) => `
+                            <div class="rounded-lg border border-slate-200 p-3 text-center">
+                                <div class="text-3xl">${product.emoji}</div>
+                                <p class="mt-1 text-sm font-medium text-slate-700">${escapeHtml(product.name)}</p>
+                                <p class="text-xs text-slate-400">${product.price.toFixed(2)} €</p>
+                                <button type="button" data-product="${product.id}"
+                                    class="shop-add mt-2 w-full rounded-lg bg-slate-900 px-2 py-1.5 text-xs font-medium text-white hover:bg-slate-700">
+                                    Pridať do košíka
+                                </button>
+                            </div>
                         `).join('')}
-                        <button type="button" id="burst-send"
-                            class="rounded-full border border-indigo-300 px-3 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50">
-                            odoslať 5 náhodných naraz
-                        </button>
                     </div>
+                    <div class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
+                        <p class="text-sm text-slate-600">Košík: <span id="cart-summary">prázdny</span></p>
+                        <div class="flex gap-2">
+                            <button type="button" id="burst-send"
+                                class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100">
+                                simulovať 5 návštevníkov naraz
+                            </button>
+                            <button type="button" id="checkout" disabled
+                                class="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40">
+                                Dokončiť objednávku
+                            </button>
+                        </div>
+                    </div>
+                `)}
+            </section>
+
+            <section class="mb-8">
+                <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">Odoslať vlastný event (pokročilé)</h2>
+                ${card(`
                     <form id="event-form" class="space-y-4">
                         <div>
                             <label class="block text-sm font-medium text-slate-700" for="event_type">Event type</label>
@@ -245,6 +275,7 @@ async function renderDashboard() {
     `;
 
     recentEvents = [];
+    cart = [];
 
     document.getElementById('logout').addEventListener('click', () => {
         clearSession();
@@ -301,28 +332,64 @@ async function renderDashboard() {
         await loadStats();
     });
 
-    document.querySelectorAll('.quick-send').forEach((button) => {
+    document.querySelectorAll('.shop-add').forEach((button) => {
         button.addEventListener('click', async () => {
-            const preset = EVENT_PRESETS.find((p) => p.type === button.dataset.preset);
-            await sendEvent(preset.type, preset.payload);
+            const product = SHOP_PRODUCTS.find((p) => p.id === button.dataset.product);
+            cart.push(product);
+            updateCartSummary();
+            await sendEvent('shop.cart_item_added', { product_id: product.id, name: product.name, price: product.price });
             await loadStats();
         });
     });
 
+    document.getElementById('checkout').addEventListener('click', async () => {
+        const total = Math.round(cart.reduce((sum, p) => sum + p.price, 0) * 100) / 100;
+
+        await sendEvent('shop.order_completed', {
+            order_id: `demo-${Date.now()}`,
+            items: cart.length,
+            total,
+            currency: 'EUR',
+        });
+
+        cart = [];
+        updateCartSummary();
+        await loadStats();
+    });
+
     document.getElementById('burst-send').addEventListener('click', async (event) => {
         event.target.disabled = true;
-        const types = ['click', 'view', 'signup', 'purchase', 'error'];
 
         for (let i = 0; i < 5; i++) {
-            const type = `demo.${types[Math.floor(Math.random() * types.length)]}`;
-            await sendEvent(type, { i, random: Math.round(Math.random() * 1000) });
+            const product = SHOP_PRODUCTS[Math.floor(Math.random() * SHOP_PRODUCTS.length)];
+            const action = Math.random() < 0.5 ? 'shop.product_viewed' : 'shop.cart_item_added';
+            await sendEvent(action, { product_id: product.id, name: product.name, price: product.price });
         }
 
         await loadStats();
         event.target.disabled = false;
     });
 
+    // Simuluje, že návštevník si už pri príchode pozrel úvodnú stránku.
+    sendEvent('shop.product_viewed', { product_id: SHOP_PRODUCTS[0].id, name: SHOP_PRODUCTS[0].name, price: SHOP_PRODUCTS[0].price })
+        .then(loadStats);
+
     await loadStats();
+}
+
+function updateCartSummary() {
+    const summary = document.getElementById('cart-summary');
+    const checkoutButton = document.getElementById('checkout');
+    if (!summary || !checkoutButton) return;
+
+    if (cart.length === 0) {
+        summary.textContent = 'prázdny';
+    } else {
+        const total = cart.reduce((sum, p) => sum + p.price, 0);
+        summary.textContent = `${cart.length} ${cart.length === 1 ? 'položka' : 'položky'} · ${total.toFixed(2)} €`;
+    }
+
+    checkoutButton.disabled = cart.length === 0;
 }
 
 function renderRecentEvents() {
