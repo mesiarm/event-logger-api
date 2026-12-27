@@ -11,6 +11,12 @@ class StatsController extends Controller
 {
     public function __construct(private readonly EventStatsService $stats) {}
 
+    /**
+     * Get own event statistics
+     *
+     * Returns aggregate statistics scoped to the authenticated client's own
+     * events only. Requires the `stats:read` token ability.
+     */
     public function show(Request $request): JsonResponse
     {
         return response()->json(

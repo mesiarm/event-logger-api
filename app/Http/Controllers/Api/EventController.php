@@ -9,6 +9,14 @@ use Illuminate\Http\JsonResponse;
 
 class EventController extends Controller
 {
+    /**
+     * Submit an event
+     *
+     * Validates the event and queues it for asynchronous processing. The
+     * event is not persisted synchronously — a `202` only confirms it was
+     * accepted onto the queue, not that the row exists yet. Requires the
+     * `events:write` token ability.
+     */
     public function store(StoreEventRequest $request): JsonResponse
     {
         ProcessIncomingEvent::dispatch(

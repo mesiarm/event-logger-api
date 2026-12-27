@@ -1,0 +1,84 @@
+# Nasadenie: docker compose -f docker-compose.prod.yml up -d --build
+# Nastavenia a tajomstvá sú v .env.production (vzor: .env.production.example).
+name: event-logger-prod
+
+x-php: &php
+  build:
+    context: .
+    target: prod
+  env_file: ${ENV_FILE:-.env.production}
+  volumes:
+    - storage:/app/storage
+  restart: unless-stopped
+
+# PHP je pripravené, až keď počúva na svojom porte.
+x-php-ready: &php-ready
+  test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+  interval: 30s
+  start_period: 60s
+  start_interval: 1s
+
+x-web: &web
+  build:
+    context: .
+    target: web
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/up"]
+    interval: 30s
+    start_period: 60s
+    start_interval: 1s
+
+# Web a PHP bežia dvakrát. Pri nasadení sa obnovujú po jednom, takže
+# nginx na serveri má vždy kam poslať požiadavku (docs/nasadenie.md).
+services:
+
+  web:
+    <<: *web
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8083}:80"
+    environment:
+      PHP_HOST: php
+    depends_on:
+      php:
+        condition: service_healthy
+
+  web2:
+    <<: *web
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB2_PORT:-8084}:80"
+    environment:
+      PHP_HOST: php2
+    depends_on:
+      php2:
+        condition: service_healthy
+
+  php:
+    <<: *php
+    healthcheck: *php-ready
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  php2:
+    <<: *php
+    healthcheck: *php-ready
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  queue:
+    <<: *php
+    command: ["php", "artisan", "queue:work", "--tries=3", "--sleep=1"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Jednorazovo pripraví databázu a skončí.
+  migrate:
+    <<: *php
+    restart: "no"
+    command: ["sh", "-c", "mkdir -p storage/db && touch storage/db/database.sqlite && php artisan migrate --force"]
+
+volumes:
+  storage:

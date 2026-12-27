@@ -1,0 +1,22 @@
+#!/bin/sh
+# Hook v /opt/event-logger-api.git na serveri: po "git push produkcia main" nasadí novú verziu.
+set -e
+
+APP=/opt/event-logger-api
+
+while read -r _old new ref; do
+    # Iné vetvy sa nenasadzujú.
+    [ "$ref" = "refs/heads/main" ] || continue
+
+    echo "Nasadzujem $new ..."
+    git --work-tree="$APP" checkout -f main
+    cd "$APP"
+    compose="docker compose -f docker-compose.prod.yml"
+    $compose build
+    # Po jednej dvojici: kým sa jedna obnovuje, druhá obsluhuje návštevníkov.
+    $compose up -d --wait web php
+    $compose up -d --wait web2 php2
+    $compose up -d queue
+    docker image prune -f >/dev/null
+    docker compose -f docker-compose.prod.yml ps -a --format '{{.Service}} {{.Status}}'
+done
