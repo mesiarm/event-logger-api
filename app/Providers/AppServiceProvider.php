@@ -21,6 +21,8 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         // Scramble's API docs are local-only by default; this is a public demo.
-        Gate::define('viewApiDocs', fn () => true);
+        // The closure needs a nullable param, or Laravel treats it as guest-unsafe
+        // and denies without even calling it for an unauthenticated request.
+        Gate::define('viewApiDocs', fn ($user = null) => true);
     }
 }
