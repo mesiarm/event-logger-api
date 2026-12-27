@@ -1,6 +1,9 @@
 const TOKEN_KEY = 'el_token';
 const CLIENT_ID_KEY = 'el_client_id';
 
+// Zdieľaný klient bez admin práv, len na vyskúšanie appky bez vlastných údajov.
+const DEMO_CLIENT = { client_id: 2, secret: 'i6OIjB2CTofALO9Z6Rvnud9FoqfvLkY1jCzNAkyz' };
+
 const app = document.getElementById('app');
 
 const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -68,6 +71,12 @@ function renderLogin(notice = '') {
                             Prihlásiť sa
                         </button>
                     </form>
+                    <div class="mt-4 border-t border-slate-200 pt-4 text-center">
+                        <button id="demo-login" type="button"
+                            class="text-sm font-medium text-indigo-600 hover:text-indigo-500">
+                            Vyskúšať ako demo (bez registrácie)
+                        </button>
+                    </div>
                 `)}
             </div>
         </div>
@@ -79,12 +88,8 @@ function renderLogin(notice = '') {
         errorBox.classList.remove('hidden');
     }
 
-    document.getElementById('login-form').addEventListener('submit', async (event) => {
-        event.preventDefault();
+    const performLogin = async (clientId, secret) => {
         errorBox.classList.add('hidden');
-
-        const clientId = document.getElementById('client_id').value;
-        const secret = document.getElementById('secret').value;
 
         const { ok, data } = await api('/login', {
             method: 'POST',
@@ -99,6 +104,15 @@ function renderLogin(notice = '') {
 
         setSession(data.token, clientId);
         renderDashboard();
+    };
+
+    document.getElementById('login-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        performLogin(document.getElementById('client_id').value, document.getElementById('secret').value);
+    });
+
+    document.getElementById('demo-login').addEventListener('click', () => {
+        performLogin(DEMO_CLIENT.client_id, DEMO_CLIENT.secret);
     });
 }
 
